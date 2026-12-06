@@ -3,7 +3,8 @@
 **Write once, it spreads itself.**
 
 BlogFlow is an open-core micro-SaaS for content/blog automation. Connect a
-blog via RSS and every new post is automatically shared to Telegram. The
+blog via RSS and every new post is automatically shared to Telegram — and,
+on the Pro plan, published to Medium as an English summary. The
 automation core is a **generic workflow engine (trigger → actions)** — the
 blog RSS → Telegram auto-share is the first built-in workflow template, not
 a hardcoded special case.
@@ -21,6 +22,8 @@ a hardcoded special case.
 - Daily automatic check via Vercel Cron, plus a manual **Check now** button.
 - Simple dashboard with run history.
 - 1 blog (1 workflow) on the free plan.
+- On the Pro plan: also publish each new post to Medium (English summary,
+  draft by default — see "Medium setup" below).
 
 ## Free vs Pro
 
@@ -30,13 +33,16 @@ a hardcoded special case.
 | Auto-share to Telegram | ✓ | ✓ |
 | Scheduled checks + manual check | ✓ | ✓ |
 | Run history | ✓ | ✓ |
-| Multi-platform (Facebook, Medium, LinkedIn) | — | 🔒 planned |
+| Multi-platform (Facebook, Medium, LinkedIn) | — | 🔒 Medium ✓ (Pro), Facebook/LinkedIn planned |
 | AI caption + hashtags | — | 🔒 planned |
 | Bulk scheduling | — | 🔒 planned |
 | Analytics (clicks & engagement) | — | 🔒 planned |
 
-Pro is **locked in v1** — the features are listed in the UI and in
-`lib/pro.ts`, but not implemented yet. Suggested price: Rp29,000/month.
+Pro is **locked in v1** — most Pro features are listed in the UI and in
+`lib/pro.ts`, but not implemented yet. The exception is **Medium publish**:
+the `medium-publish` action is implemented and registered in
+`lib/engine/registry.ts`, gated behind the Pro plan (`BLOGFLOW_PLAN=pro`).
+Suggested price: Rp29,000/month.
 
 ## Quick start (local)
 
@@ -69,6 +75,37 @@ For the author's own Crypton blog, the destination is his existing Crypton
 API Telegram channel — enter that channel's `@username` or id as the
 per-blog destination (it is intentionally not hardcoded in this repo).
 
+## Medium setup (Pro — optional)
+
+The `medium-publish` action publishes each new blog post to the author's
+Medium profile via the Medium API (`GET /v1/me`, then
+`POST /v1/users/{userId}/posts`). Enable it per workflow in the dashboard
+("Juga terbitkan ke Medium") — it needs `BLOGFLOW_PLAN=pro`.
+
+1. Set `MEDIUM_TOKEN` in `.env.local` (local) or in the Vercel dashboard
+   (production). The token is a self-issued integration token from
+   Medium → Settings → Security → Integration tokens.
+2. **⚠️ Read this first: Medium closed its API to new integrations.**
+   Medium's own docs warn "The Medium API is no longer supported", and
+   since 2025-01-01 Medium issues **no new integration tokens** — only
+   tokens minted before that date still work. If you do not already hold
+   such a token, the Medium action will fail with `Medium API 401` and
+   the run will be recorded as failed. The fallback is Medium's web
+   import tool: paste the blog article URL into a new Medium story —
+   the canonical link is set automatically.
+3. **Language rule: the blog is Bahasa Indonesia, Medium posts MUST be
+   English.** The RSS feed only carries the Indonesian article and no
+   translation service is wired in, so v1 publishes an **English summary
+   post** (note + short English summary + link to the full article) with
+   `canonicalUrl` set to the original article — the blog keeps the SEO
+   credit. Default status is `draft`, so the post lands on Medium for
+   review (and a chance to fix the title into English) before it goes
+   public; choose `public`/`unlisted` per workflow if you want it live
+   immediately. When a translation provider is wired in, translate the
+   title + full body to English inside `buildMediumContent` in
+   `lib/medium.ts` (the `titleTemplate`/`summaryTemplate` workflow
+   fields are the per-workflow hook points for that).
+
 ## Environment variables
 
 See `.env.example`. Summary:
@@ -77,8 +114,9 @@ See `.env.example`. Summary:
 | --- | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | Yes (for sharing) | Bot token from @BotFather. |
 | `TELEGRAM_CHAT_ID` | No | Default Telegram destination (per-blog setting overrides it). |
+| `MEDIUM_TOKEN` | Yes (for Medium) | Medium self-issued integration token. ⚠️ Medium issues no new integration tokens since 2025 — only pre-2025 tokens work (see "Medium setup"). |
 | `CRON_SECRET` | Recommended | Protects `/api/cron/*`. Vercel Cron sends it as a Bearer token automatically when set. |
-| `BLOGFLOW_PLAN` | No | `free` (default, 1 workflow) or `pro`. |
+| `BLOGFLOW_PLAN` | No | `free` (default, 1 workflow) or `pro`. Medium publish needs `pro`. |
 
 ## Deploy to Vercel (free tier)
 
@@ -97,13 +135,15 @@ lib/engine/registry.ts  — trigger & action registries (extension points)
 lib/engine/runner.ts    — runs a workflow: trigger → actions per new item
 lib/rss.ts              — RSS/Atom fetch + parse
 lib/telegram.ts         — Telegram Bot API sendMessage
+lib/medium.ts           — Medium API publish (Pro) + English summary builder
 lib/store.ts            — JSON file store (data/blogflow.json)
 lib/pro.ts              — free-plan limits + locked Pro feature list
 ```
 
 A workflow is `{ trigger, actions[] }`. v1 ships one trigger
-(`rss-new-item`) and one action (`telegram-send-message`), composed by the
-built-in `rss-to-telegram` template. To add a new trigger or action,
+(`rss-new-item`) and two actions (`telegram-send-message`,
+`medium-publish` — Pro), composed by the built-in `rss-to-telegram`
+template (with an optional Medium action). To add a new trigger or action,
 implement its handler and register it in `lib/engine/registry.ts` — the
 runner, store, and API routes do not need to change.
 
@@ -117,7 +157,7 @@ oldest-first.
 | Route | Method | Description |
 | --- | --- | --- |
 | `/api/health` | GET | Health check. |
-| `/api/settings` | GET | Plan, limits, Telegram configured (booleans only, no secrets). |
+| `/api/settings` | GET | Plan, limits, Telegram/Medium configured (booleans only, no secrets). |
 | `/api/workflows` | GET / POST / PATCH / DELETE | List, create (from template), enable/disable, delete workflows. |
 | `/api/runs` | GET | Run history (`?limit=`). |
 | `/api/check` | POST | Run all enabled workflows now (or one, with `{ workflowId }`). |

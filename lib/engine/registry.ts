@@ -1,6 +1,11 @@
 import type { WorkflowTrigger, WorkflowAction } from "@/lib/store";
 import { fetchFeedItems, type FeedItem } from "@/lib/rss";
 import { sendTelegramMessage } from "@/lib/telegram";
+import {
+  publishMediumPostForItem,
+  type MediumPublishStatus,
+} from "@/lib/medium";
+import { getPlan, multiPlatformAllowed } from "@/lib/pro";
 
 // ---------------------------------------------------------------------------
 // Extension points for the generic workflow engine.
@@ -70,6 +75,10 @@ export const TRIGGERS: Record<
 
 /** Telegram action: send one feed item to a channel/group/chat. */
 const telegramSendMessage: ActionHandler = async (action, item) => {
+  const chatId = action.config.chatId;
+  if (!chatId) {
+    throw new Error("Tujuan Telegram belum diatur untuk workflow ini.");
+  }
   const template = action.config.messageTemplate || "{title}\n{link}";
   const date = item.publishedAt
     ? new Date(item.publishedAt).toLocaleString("id-ID")
@@ -81,7 +90,45 @@ const telegramSendMessage: ActionHandler = async (action, item) => {
     .join(item.link)
     .split("{date}")
     .join(date);
-  await sendTelegramMessage(action.config.chatId, text);
+  await sendTelegramMessage(chatId, text);
+};
+
+/**
+ * Medium action: publish one feed item to the author's Medium profile.
+ * Pro-gated (multi-platform) — see lib/pro.ts. The post is built in
+ * English (blog is Indonesian, Medium must be English) by
+ * lib/medium.ts: an English summary + link to the original article,
+ * canonicalUrl set to the original. Default status is "draft" so the
+ * post lands for review before going public.
+ */
+const mediumPublish: ActionHandler = async (action, item) => {
+  if (!multiPlatformAllowed(getPlan())) {
+    throw new Error(
+      "Medium publish adalah fitur Pro (multi-platform). Set BLOGFLOW_PLAN=pro di env untuk mengaktifkannya."
+    );
+  }
+  const publishStatus = action.config.publishStatus;
+  const config: {
+    publishStatus?: MediumPublishStatus;
+    tags?: string[];
+    titleTemplate?: string;
+    summaryTemplate?: string;
+  } = {
+    ...(publishStatus ? { publishStatus } : {}),
+    ...(action.config.tags ? { tags: action.config.tags } : {}),
+    ...(action.config.titleTemplate
+      ? { titleTemplate: action.config.titleTemplate }
+      : {}),
+    ...(action.config.summaryTemplate
+      ? { summaryTemplate: action.config.summaryTemplate }
+      : {}),
+  };
+  const result = await publishMediumPostForItem(item, config);
+  // The runner records the item as "shared"; the Medium URL is logged
+  // for the run history via console (no extra store field in v1).
+  console.log(
+    `[blogflow] medium published: ${item.title} -> ${result.url || result.id} (${result.publishStatus})`
+  );
 };
 
 export const ACTIONS: Record<
@@ -94,7 +141,13 @@ export const ACTIONS: Record<
       "Kirim judul + link ke channel, grup, atau chat Telegram.",
     handler: telegramSendMessage,
   },
-  // Pro actions (Facebook/Medium/LinkedIn, AI caption, ...) are NOT
-  // registered here yet — they have no handler in v1. They are listed
-  // as locked features in lib/pro.ts and in the dashboard UI.
+  "medium-publish": {
+    label: "Terbitkan ke Medium (Pro)",
+    description:
+      "Terbitkan ringkasan Inggris artikel ke profil Medium (draft default), dengan canonical link ke artikel asli.",
+    handler: mediumPublish,
+  },
+  // Pro actions (Facebook/LinkedIn, AI caption, ...) are NOT registered
+  // here yet — they have no handler in v1. They are listed as locked
+  // features in lib/pro.ts and in the dashboard UI.
 };

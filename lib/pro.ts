@@ -21,7 +21,7 @@ export const PRO_FEATURES: ProFeature[] = [
     id: "multi-platform",
     label: "Multi-platform",
     description:
-      "Auto-share ke Facebook, Medium, dan LinkedIn, bukan cuma Telegram.",
+      "Auto-share ke Medium (sudah ada — butuh paket Pro + token Medium), Facebook dan LinkedIn menyusul.",
   },
   {
     id: "ai-caption",
@@ -53,4 +53,15 @@ export function getPlan(): "free" | "pro" {
 /** Max workflows for a plan, or null for unlimited. */
 export function maxWorkflows(plan: "free" | "pro"): number | null {
   return plan === "pro" ? null : FREE_PLAN_MAX_WORKFLOWS;
+}
+
+/**
+ * Multi-platform actions (Medium publish, and Facebook/LinkedIn when
+ * they land) need the Pro plan. The handler throws a clear "fitur Pro"
+ * error on the free plan, which the runner records in run history.
+ * To use Medium now, set BLOGFLOW_PLAN=pro in env (no payment flow
+ * yet — Pro activation/billing comes after the first user).
+ */
+export function multiPlatformAllowed(plan: "free" | "pro"): boolean {
+  return plan === "pro";
 }

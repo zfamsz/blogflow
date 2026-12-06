@@ -10,7 +10,17 @@ interface WorkflowDto {
   enabled: boolean;
   template: string;
   trigger: { type: string; config: { rssUrl: string } };
-  actions: { type: string; config: { chatId: string; messageTemplate?: string } }[];
+  actions: {
+    type: string;
+    config: {
+      chatId?: string;
+      messageTemplate?: string;
+      publishStatus?: string;
+      tags?: string[];
+      titleTemplate?: string;
+      summaryTemplate?: string;
+    };
+  }[];
   createdAt: string;
   lastRunAt: string | null;
   lastSeenGuid: string | null;
@@ -33,6 +43,7 @@ interface SettingsDto {
   maxWorkflows: number | null;
   telegramConfigured: boolean;
   defaultChatConfigured: boolean;
+  mediumConfigured: boolean;
 }
 
 interface CheckResult {
@@ -90,6 +101,9 @@ export default function DashboardPage() {
   const [rssUrl, setRssUrl] = useState("");
   const [chatId, setChatId] = useState("");
   const [messageTemplate, setMessageTemplate] = useState("");
+  const [publishToMedium, setPublishToMedium] = useState(false);
+  const [mediumPublishStatus, setMediumPublishStatus] = useState("draft");
+  const [mediumTags, setMediumTags] = useState("");
 
   const refresh = useCallback(async () => {
     try {
@@ -141,6 +155,9 @@ export default function DashboardPage() {
           rssUrl,
           chatId: chatId.trim() === "" ? undefined : chatId,
           messageTemplate: messageTemplate.trim() === "" ? undefined : messageTemplate,
+          publishToMedium,
+          mediumPublishStatus,
+          mediumTags: mediumTags.trim() === "" ? undefined : mediumTags,
         }),
       });
       const data = await res.json();
@@ -152,6 +169,9 @@ export default function DashboardPage() {
       setRssUrl("");
       setChatId("");
       setMessageTemplate("");
+      setPublishToMedium(false);
+      setMediumPublishStatus("draft");
+      setMediumTags("");
       setNotice(
         "Blog ditambahkan. Pengecekan pertama hanya menandai artikel terbaru sebagai acuan — artikel lama tidak ikut terkirim."
       );
@@ -258,6 +278,20 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {settings &&
+        workflows.some((w) =>
+          w.actions.some((a) => a.type === "medium-publish")
+        ) &&
+        !settings.mediumConfigured && (
+          <div className="mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm leading-relaxed dark:bg-amber-950">
+            <span className="font-bold">Token Medium belum diatur.</span>{" "}
+            Ada workflow dengan aksi Medium, tapi <code>MEDIUM_TOKEN</code>{" "}
+            belum diisi di env (lihat README). Catatan: Medium sudah tidak
+            menerbitkan token integrasi baru sejak 2025 — hanya token lama
+            (sebelum 2025) yang masih berfungsi.
+          </div>
+        )}
+
       {error && (
         <div className="mt-4 rounded-lg border border-red-400 bg-red-50 p-4 text-sm dark:bg-red-950">
           {error}
@@ -326,6 +360,60 @@ export default function DashboardPage() {
                 + link.
               </span>
             </label>
+            <div className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-700">
+              <label className="flex items-center gap-2 text-sm font-semibold">
+                <input
+                  type="checkbox"
+                  checked={publishToMedium}
+                  disabled={settings?.plan !== "pro"}
+                  onChange={(e) => setPublishToMedium(e.target.checked)}
+                />
+                Juga terbitkan ke Medium{" "}
+                <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                  Pro
+                </span>
+              </label>
+              {settings?.plan !== "pro" ? (
+                <p className="mt-1 text-xs text-zinc-500">
+                  Medium publish adalah fitur Pro (multi-platform). Set
+                  BLOGFLOW_PLAN=pro di env untuk mengaktifkannya.
+                </p>
+              ) : (
+                <>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Artikel diterbitkan sebagai ringkasan Bahasa Inggris
+                    dengan canonical link ke artikel asli (blog Bahasa
+                    Indonesia). Default: draft — cek dulu di Medium sebelum
+                    dipublikasikan.
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-3">
+                    <label className="block text-sm">
+                      <span className="font-semibold">Status</span>
+                      <select
+                        value={mediumPublishStatus}
+                        onChange={(e) =>
+                          setMediumPublishStatus(e.target.value)
+                        }
+                        className="mt-1 rounded-lg border border-zinc-300 px-3 py-2 dark:border-zinc-600 dark:bg-zinc-900"
+                      >
+                        <option value="draft">Draft</option>
+                        <option value="public">Public</option>
+                        <option value="unlisted">Unlisted</option>
+                      </select>
+                    </label>
+                    <label className="block flex-1 text-sm">
+                      <span className="font-semibold">Tag (opsional)</span>
+                      <input
+                        value={mediumTags}
+                        onChange={(e) => setMediumTags(e.target.value)}
+                        placeholder="crypto, tutorial — pisahkan dengan koma"
+                        className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 dark:border-zinc-600 dark:bg-zinc-900"
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
+            </div>
             <button
               type="submit"
               disabled={saving}
@@ -368,8 +456,15 @@ export default function DashboardPage() {
                       {w.trigger.config.rssUrl}
                     </p>
                     <p className="mt-1 text-xs text-zinc-500">
-                      Tujuan: {w.actions[0]?.config.chatId ?? "—"} · Terakhir
-                      dicek: {formatTime(w.lastRunAt)}
+                      Tujuan:{" "}
+                      {w.actions.find((a) => a.type === "telegram-send-message")
+                        ?.config.chatId ?? "—"}
+                      {w.actions.some((a) => a.type === "medium-publish") &&
+                        ` · Medium: ${
+                          w.actions.find((a) => a.type === "medium-publish")
+                            ?.config.publishStatus ?? "draft"
+                        }`}{" "}
+                      · Terakhir dicek: {formatTime(w.lastRunAt)}
                     </p>
                   </div>
                   <span

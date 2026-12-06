@@ -11,7 +11,7 @@ import path from "path";
 // ---------------------------------------------------------------------------
 
 export type TriggerType = "rss-new-item";
-export type ActionType = "telegram-send-message";
+export type ActionType = "telegram-send-message" | "medium-publish";
 
 export interface WorkflowTrigger {
   type: TriggerType;
@@ -22,6 +22,13 @@ export interface WorkflowTrigger {
 
 export interface WorkflowAction {
   type: ActionType;
+  /**
+   * Config fields are per action type — only the fields of the action's
+   * own type are read (see lib/engine/registry.ts):
+   * - telegram-send-message: chatId (+ messageTemplate?)
+   * - medium-publish: publishStatus?, tags?, titleTemplate?,
+   *   summaryTemplate? (see lib/medium.ts)
+   */
   config: {
     /**
      * Telegram destination, configurable per workflow (per blog in v1):
@@ -29,9 +36,17 @@ export interface WorkflowAction {
      * The BlogFlow bot must be an admin of the channel/group, or the user
      * must have started the bot (personal chat), before posting works.
      */
-    chatId: string;
+    chatId?: string;
     /** Message template. Placeholders: {title} {link} {date} */
     messageTemplate?: string;
+    /** Medium publish status. Default: "draft" (see lib/medium.ts). */
+    publishStatus?: "draft" | "public" | "unlisted";
+    /** Medium tags (max 3 used, each max 25 chars). */
+    tags?: string[];
+    /** Medium English title template. Placeholders: {title} {link} {date} */
+    titleTemplate?: string;
+    /** Medium English summary template. Placeholders: {title} {link} {date} */
+    summaryTemplate?: string;
   };
 }
 

@@ -1,6 +1,7 @@
 import { NextResponse, connection } from "next/server";
 import { getPlan, maxWorkflows } from "@/lib/pro";
 import { isTelegramConfigured } from "@/lib/telegram";
+import { isMediumConfigured } from "@/lib/medium";
 
 /**
  * Public app settings for the dashboard. Returns booleans only —
@@ -17,5 +18,6 @@ export async function GET() {
     defaultChatConfigured: Boolean(
       process.env.TELEGRAM_CHAT_ID && process.env.TELEGRAM_CHAT_ID.trim() !== ""
     ),
+    mediumConfigured: isMediumConfigured(),
   });
 }
