@@ -170,19 +170,17 @@ v1 stores state in `data/blogflow.json` (gitignored) with an in-memory
 fallback. This is fine for local dev and single-instance use, but **on
 Vercel the serverless filesystem is ephemeral** — writes do not persist
 across invocations, so the dashboard state resets. For persistent
-production storage:
+production storage, Supabase is used (implemented 7 Des 2026 in
+`lib/store.ts` — Supabase when env vars are set, JSON file fallback
+otherwise; no other file needed to change):
 
-1. Create a Supabase project (free tier) and a table mirroring
-   `StoreData` in `lib/store.ts` (`workflows` + `runs`, JSONB columns work).
-2. Replace `readStore`/`writeStore` in `lib/store.ts` with Supabase calls
-   (keep the same function signatures — no other file needs to change).
-3. Add Supabase Auth later for multi-user accounts; v1 is single-user
+1. Create a Supabase project (free tier).
+2. Run `supabase-setup.sql` once in the project's SQL Editor — it creates
+   the `blogflow_store` table (single row, id = 1, whole state as JSONB).
+3. Set `NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` (server
+   only) as env vars in Vercel (Production) and redeploy. Never commit keys.
+4. Add Supabase Auth later for multi-user accounts; v1 is single-user
    with no login.
-4. Set `NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` (server
-   only) as env vars. Never commit keys.
-
-No Supabase project exists yet — that step is intentionally left to the
-owner (no accounts are created by this repo).
 
 ## Roadmap
 

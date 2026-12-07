@@ -1,5 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 // ---------------------------------------------------------------------------
 // BlogFlow store — generic workflow engine data model.
@@ -8,6 +9,14 @@ import path from "path";
 // built-in template (rss-to-telegram), but the engine is generic: new
 // trigger/action types plug into the registries in lib/engine/registry.ts
 // without touching the runner or this store.
+//
+// STORAGE (7 Des 2026): Supabase is the production store. When
+// NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set, state
+// lives in the `blogflow_store` table (single row, id = 1, JSONB `data`).
+// Without them (local dev), it falls back to data/blogflow.json — which
+// does NOT persist on Vercel serverless (read-only/ephemeral filesystem),
+// so the dashboard state resets there. See README "Storage & Supabase
+// upgrade path" and supabase-setup.sql.
 // ---------------------------------------------------------------------------
 
 export type TriggerType = "rss-new-item";
@@ -94,10 +103,69 @@ export interface StoreData {
 const DATA_DIR = path.join(process.cwd(), "data");
 const DATA_FILE = path.join(DATA_DIR, "blogflow.json");
 
+// --- Supabase (production store) -------------------------------------------
+const SUPABASE_TABLE = "blogflow_store";
+const SUPABASE_ROW_ID = 1;
+
+let supabase: SupabaseClient | null | undefined;
+
+function getSupabase(): SupabaseClient | null {
+  if (supabase !== undefined) return supabase;
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!url || !key) {
+    supabase = null;
+    return supabase;
+  }
+  supabase = createClient(url, key, { auth: { persistSession: false } });
+  return supabase;
+}
+
+export function isSupabaseConfigured(): boolean {
+  return getSupabase() !== null;
+}
+
+async function readSupabase(): Promise<StoreData | null> {
+  const client = getSupabase();
+  if (!client) return null;
+  const { data, error } = await client
+    .from(SUPABASE_TABLE)
+    .select("data")
+    .eq("id", SUPABASE_ROW_ID)
+    .maybeSingle();
+  if (error || !data) return null;
+  const parsed = (data as { data: unknown }).data as StoreData;
+  if (!parsed || !Array.isArray(parsed.workflows)) return null;
+  return {
+    version: 1,
+    workflows: parsed.workflows,
+    runs: Array.isArray(parsed.runs) ? parsed.runs : [],
+  };
+}
+
+async function writeSupabase(store: StoreData): Promise<boolean> {
+  const client = getSupabase();
+  if (!client) return false;
+  const { error } = await client.from(SUPABASE_TABLE).upsert(
+    {
+      id: SUPABASE_ROW_ID,
+      data: store,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" }
+  );
+  if (error) {
+    console.warn("[blogflow] Supabase write failed:", error.message);
+    return false;
+  }
+  return true;
+}
+
+// --- JSON file fallback (local dev only) ------------------------------------
 // In-memory cache: reads stay fast, and the app keeps working on
 // read-only filesystems (e.g. Vercel serverless), where writes are skipped
 // and state lives only in memory. For persistent production storage,
-// connect Supabase — see README ("Supabase upgrade path").
+// Supabase is used instead — see above.
 let cache: StoreData | null = null;
 let diskWritable: boolean | null = null;
 
@@ -105,7 +173,7 @@ export function emptyStore(): StoreData {
   return { version: 1, workflows: [], runs: [] };
 }
 
-export async function readStore(): Promise<StoreData> {
+async function readJsonFile(): Promise<StoreData> {
   if (cache) return cache;
   try {
     const raw = await fs.readFile(DATA_FILE, "utf-8");
@@ -121,7 +189,7 @@ export async function readStore(): Promise<StoreData> {
   return cache;
 }
 
-export async function writeStore(data: StoreData): Promise<boolean> {
+async function writeJsonFile(data: StoreData): Promise<boolean> {
   cache = data;
   if (diskWritable === false) return false;
   try {
@@ -136,6 +204,20 @@ export async function writeStore(data: StoreData): Promise<boolean> {
     );
     return false;
   }
+}
+
+export async function readStore(): Promise<StoreData> {
+  if (getSupabase()) {
+    return (await readSupabase()) ?? emptyStore();
+  }
+  return readJsonFile();
+}
+
+export async function writeStore(data: StoreData): Promise<boolean> {
+  if (getSupabase()) {
+    return writeSupabase(data);
+  }
+  return writeJsonFile(data);
 }
 
 export function newId(prefix: string): string {
