@@ -171,15 +171,41 @@ export async function POST(req: Request) {
   return NextResponse.json({ workflow }, { status: 201 });
 }
 
-/** Toggle a workflow on/off. Body: { id, enabled } */
+/**
+ * Update a workflow. Body: { id, enabled?, chatId?, lastSeenGuid? }
+ * - enabled: toggle on/off.
+ * - chatId: Telegram destination for the telegram-send-message action
+ *   (channel @username, group id -100..., or personal chat id).
+ * - lastSeenGuid: RSS dedupe cursor; set to an older item's guid/link to
+ *   re-share newer items, or null to re-baseline on the next run.
+ * At least one of enabled/chatId/lastSeenGuid must be present.
+ */
 export async function PATCH(req: Request) {
   const body = (await req.json().catch(() => null)) as {
     id?: unknown;
     enabled?: unknown;
+    chatId?: unknown;
+    lastSeenGuid?: unknown;
   } | null;
-  if (!body || typeof body.id !== "string" || typeof body.enabled !== "boolean") {
+  if (!body || typeof body.id !== "string") {
     return NextResponse.json(
-      { error: "Body harus berisi { id, enabled }." },
+      { error: "Body harus berisi { id, enabled?, chatId?, lastSeenGuid? }." },
+      { status: 400 }
+    );
+  }
+  const hasEnabled = typeof body.enabled === "boolean";
+  const hasChatId =
+    typeof body.chatId === "string" && body.chatId.trim() !== "";
+  const hasCursor =
+    body.lastSeenGuid === null ||
+    (typeof body.lastSeenGuid === "string" &&
+      body.lastSeenGuid.trim() !== "");
+  if (!hasEnabled && !hasChatId && !hasCursor) {
+    return NextResponse.json(
+      {
+        error:
+          "Tidak ada yang diubah: isi salah satu dari enabled, chatId, atau lastSeenGuid.",
+      },
       { status: 400 }
     );
   }
@@ -188,10 +214,30 @@ export async function PATCH(req: Request) {
   if (!workflow) {
     return NextResponse.json(
       { error: "Workflow tidak ditemukan." },
-      { status: 404 }
+      { status: 400 }
     );
   }
-  workflow.enabled = body.enabled;
+  if (hasEnabled) {
+    workflow.enabled = body.enabled as boolean;
+  }
+  if (hasChatId) {
+    const action = workflow.actions.find(
+      (a) => a.type === "telegram-send-message"
+    );
+    if (!action) {
+      return NextResponse.json(
+        { error: "Workflow ini tidak punya action telegram-send-message." },
+        { status: 400 }
+      );
+    }
+    action.config.chatId = (body.chatId as string).trim();
+  }
+  if (hasCursor) {
+    workflow.lastSeenGuid =
+      body.lastSeenGuid === null
+        ? null
+        : (body.lastSeenGuid as string).trim();
+  }
   await writeStore(store);
   return NextResponse.json({ workflow });
 }
